@@ -193,6 +193,8 @@ function RequirementCard({
   const flex = listing?.answers[`flexible_${index}`]
   const jevChoice = jevImportance(importance)
   const haiku = listed?.haiku_importance
+  // A credential gets one yes/no question instead of a level (assess-v7-jev on).
+  const held = resume?.questions[`held_${index}`] ? `held_${index}` : undefined
   return (
     <li className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-900/40">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -228,8 +230,23 @@ function RequirementCard({
 
         <div className="grid gap-2 md:grid-cols-2">
           <QuestionBlock step={2} heading="How essential it is" q={listing?.questions[`importance_${index}`]} a={importance} />
-          <QuestionBlock step={3} heading="How well you match it" q={resume?.questions[`match_${index}`]} a={resume?.answers[`match_${index}`]} />
+          <QuestionBlock
+            step={3}
+            heading={held ? 'Whether you hold it' : 'How well you match it'}
+            q={resume?.questions[held ?? `match_${index}`]}
+            a={resume?.answers[held ?? `match_${index}`]}
+          />
         </div>
+        {/* What your level is measured against (assess-v8-jev on), and the level's follow-up questions
+            (assess-v6-jev on), which scoring.py turns into factors. */}
+        {[`exact_${index}`, `at_work_${index}`, `years_${index}`].some((k) => resume?.questions[k]) && (
+          <div className="grid gap-2 md:grid-cols-2">
+            <QuestionBlock heading="Depth the listing needs" q={listing?.questions[`depth_${index}`]} a={listing?.answers[`depth_${index}`]} />
+            <QuestionBlock heading="The exact skill" q={resume?.questions[`exact_${index}`]} a={resume?.answers[`exact_${index}`]} />
+            <QuestionBlock heading="Done at work" q={resume?.questions[`at_work_${index}`]} a={resume?.answers[`at_work_${index}`]} />
+            <QuestionBlock heading="Years of it" q={resume?.questions[`years_${index}`]} a={resume?.answers[`years_${index}`]} />
+          </div>
+        )}
       </div>
 
       {flex?.noul !== undefined && (

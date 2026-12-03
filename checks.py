@@ -64,9 +64,20 @@ LOW_CONFIDENCE = 0.5
 
 
 def check_jev(c):
-    """Flags for a Jev-rated criterion: answers Jev wasn't sure about."""
+    """Flags for a Jev-rated criterion: answers Jev wasn't sure about. What the listing only
+    describes in the work has a fixed weight (scoring.apply_weights), so only its match is checked."""
     flags = []
-    for field, label in (("importance", "how strongly it's needed"), ("match", "how well you match")):
+    fields = []
+    if not (c.get("described") or c["jev"].get("kind") == "duty"):
+        fields.append(("importance", "how strongly it's needed"))
+    if "match_confidence" in c["jev"]:  # not for a credential: a yes/no answer, checked below
+        fields.append(("match", "how well you match"))
+    if "depth_confidence" in c["jev"]:  # assess-v8-jev on
+        fields.append(("depth", "how much depth it needs"))
+    held = c["jev"].get("held_probability")
+    if held is not None and 0.25 < held < 0.75:
+        flags.append(f"Jev unsure whether you hold this ({held:.0%} likely)")
+    for field, label in fields:
         confidence = c["jev"][f"{field}_confidence"]
         if confidence < LOW_CONFIDENCE:
             flags.append(f"Jev unsure about {label} (confidence {confidence:.2f})")

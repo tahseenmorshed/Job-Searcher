@@ -128,7 +128,9 @@ CREATE TABLE IF NOT EXISTS requirements (
     requirement      TEXT NOT NULL,              -- a name that says on its own what's needed
     kind             TEXT,                       -- skill / duty (reqs-v2 on; null before)
     generic         INTEGER NOT NULL,           -- 0 / 1: boilerplate any applicant could claim
-    haiku_importance TEXT                        -- Haiku's own guess, kept only to compare with Jev's
+    haiku_importance TEXT,                       -- Haiku's own guess, kept only to compare with Jev's
+    from_duties      INTEGER,                    -- 0 / 1: said only in the description of the work (reqs-v3 on)
+    years            INTEGER                     -- minimum years asked for it, or null (reqs-v4 on)
 );
 
 -- Every Jev request exactly as sent, with its raw answers, so any rating can be traced back to
@@ -254,6 +256,12 @@ def connect():
     columns = {row["name"] for row in conn.execute("PRAGMA table_info(requirements)")}
     if "kind" not in columns:
         conn.execute("ALTER TABLE requirements ADD COLUMN kind TEXT")
+        conn.commit()
+    if "from_duties" not in columns:
+        conn.execute("ALTER TABLE requirements ADD COLUMN from_duties INTEGER")
+        conn.commit()
+    if "years" not in columns:
+        conn.execute("ALTER TABLE requirements ADD COLUMN years INTEGER")
         conn.commit()
     # Which run paid for each result (null: saved without an AI call, or before runs were recorded).
     for table in ("evaluations", "extractions", "assessments"):

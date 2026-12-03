@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 import assess_jev
+import cleanup
 import db
 import fetch
 import pipeline
@@ -174,6 +175,27 @@ def abort_task(task_id: int):
         raise HTTPException(409, f"Task {task_id} isn't running")
     t.abort()
     return {"ok": True}
+
+
+# --- Cleanup: deleting old jobs (see cleanup.py) -------------------------------------------------
+
+class CleanupRequest(BaseModel):
+    days: int = Field(default=cleanup.DEFAULT_DAYS, ge=1)
+
+
+@app.get("/api/cleanup")
+def cleanup_preview(days: int = cleanup.DEFAULT_DAYS):
+    """How many rows deleting jobs older than `days` would remove, per table. Changes nothing."""
+    return cleanup.preview(db.connect(), days)
+
+
+@app.post("/api/cleanup")
+def cleanup_delete(req: CleanupRequest):
+    """Delete jobs posted more than `days` days ago, with everything saved about them."""
+    try:
+        return cleanup.delete(db.connect(), req.days)
+    except tasks.AlreadyRunning as e:
+        raise HTTPException(409, f"A run is still going (task {e.task_id}); try again when it's finished")
 
 
 @app.get("/api/scrapes")

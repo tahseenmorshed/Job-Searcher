@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { CleanupButton } from './CleanupButton'
 import { FetchButton, FetchPanel } from './FetchPanel'
 import { KeptCard, RejectedRow } from './JobCard'
 import { SpendButton, SpendPanel } from './SpendPanel'
@@ -41,7 +42,8 @@ function App() {
   const waiting = fetchTask.task?.status === 'waiting'
   const fetchOpen = showFetch || waiting
 
-  // Load the list of prompt versions once, when the page opens.
+  // Load the lists of versions when the page opens, and again when a run finishes, since it may
+  // have saved results under a new version.
   useEffect(() => {
     fetch('/api/versions')
       .then((res) => res.json())
@@ -51,7 +53,7 @@ function App() {
       .then((res) => res.json())
       .then(setAssessVersions)
       .catch(() => setError('Could not reach the API. Is uvicorn running?'))
-  }, [])
+  }, [reloads])
 
   // Spend totals: loaded with the page, and again each time the panel opens or a fetch finishes,
   // so a run made while the page was open shows up.
@@ -108,6 +110,7 @@ function App() {
               waiting={waiting}
               onClick={() => setShowFetch(!fetchOpen)}
             />
+            <CleanupButton disabled={fetchTask.running} onDone={() => setReloads((n) => n + 1)} />
             {spend && <SpendButton total={spend.total_usd} open={showSpend} onClick={() => setShowSpend(!showSpend)} />}
             <select
               value={version || data?.version || ''}

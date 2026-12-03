@@ -14,6 +14,16 @@ Versions:
   assess-v2-jev  rates Haiku's lists (requirements.py); the match question names the requirement only
   assess-v3-jev  same as v2, with resume.md updated (TypeScript and the JobSeeker project)
   assess-v4-jev  rates reqs-v2 lists (no duplicates; each item a skill or a duty)
+  assess-v5-jev  rates reqs-v3 lists (from_duties marked); duties get no importance questions
+  assess-v6-jev  rates reqs-v4 lists (years split out). Match is a level relative to the candidate
+                 (none to expert), with separate questions: exact skill or an equivalent, done at
+                 work, and years of it
+  assess-v7-jev  rates reqs-v5 lists. Credentials (degree, certification, licence, spoken language)
+                 get one yes/no question instead of a level; Basic no longer covers "only listed",
+                 and everyday tools in the skills list are judged by the roles they fit. Levels
+                 still relative to the candidate
+  assess-v8-jev  levels are absolute again, and the listing request asks the depth each requirement
+                 needs on the same scale, so the score is the level against what the job needs
 
 Usage:
   python assess_jev.py                      # every job with a requirement list and no result yet
@@ -51,12 +61,30 @@ REQUIREMENT_WITH_QUOTE = '{requirement} (the listing says: "{quote}")'
 IMPORTANCE_QUESTION = "How strongly this listing requires: {requirement}"
 FLEXIBLE_QUESTION = ("The listing accepts equivalents for this requirement, for example 'or similar' or "
                      "'or equivalent': {requirement}")
+# Request 1, for each requirement except credentials: the depth needed, on the same scale as the
+# candidate's level (DEPTH_LEVELS mirrors MATCH_LEVELS), so scoring.py can compare the two.
+DEPTH_QUESTION = ("How much depth in this the listing expects the person hired to have, judging from the "
+                  "seniority of the role and how the listing describes it: {requirement}")
 # Request 1, once per job.
 CLEARANCE_QUESTION = "What the listing requires about security clearance or citizenship"
 # Request 2 (Jev reads the resume), for each requirement. Only the requirement's name: the listing
 # sentence can name other skills ("SQL and MongoDB"), which would then count against this one too.
-MATCH_QUESTION = ("How well the candidate's resume covers this job requirement: {requirement}. "
-                  "Judge from what the resume shows, not from what the candidate could probably learn.")
+# The level is absolute (an expert is an authority, not a junior's best skill); whether it's enough
+# is decided against the depth the listing needs (DEPTH_QUESTION).
+LEVEL_QUESTION = ("How strong the candidate is in this, judging from what the resume shows (this skill or a "
+                  "close equivalent). Everyday tools of the trade "
+                  "(version control, issue trackers, build and CI tools) rarely get their own bullet point: "
+                  "when one is in the skills list, judge it by the roles it fits, not by whether a bullet "
+                  "mentions it: {requirement}")
+EXACT_QUESTION = ("The resume shows this exact skill or experience, not only a similar one (C# when Java is "
+                  "asked counts as similar, not exact): {requirement}")
+AT_WORK_QUESTION = "The candidate has done this in a paid job or internship, not only in study or side projects: {requirement}"
+# Credentials (reqs-v5 on) are held or not, so they get this instead of the level, exact and at-work questions.
+HELD_QUESTION = ("The resume shows the candidate holds this, or one the listing would accept instead (a degree "
+                 "in a related field counts when the listing says \"or a related field\"): {requirement}")
+# Only for requirements with years (reqs-v4 on).
+YEARS_QUESTION = ("How many years of this the candidate has, from the dates of the roles and projects where "
+                  "the resume shows it: {requirement}")
 
 # Ordered lowest first (Score questions are ordered scales). The keys are the values saved
 # to the database, matching the Sonnet assessment's labels.
@@ -66,13 +94,26 @@ IMPORTANCE_LEVELS = {
     "must_have": "Required: stated as required, essential or must-have, listed under requirements with no "
                  "softer wording, or plainly the core of the day-to-day work",
 }
+# The keys are the values saved as each criterion's match (scoring.LEVEL_SCORE).
 MATCH_LEVELS = {
-    "none": "None: nothing in the resume relates to this requirement",
-    "stretch": "Stretch: related experience, but a real gap the candidate would need to learn",
-    "side_project": "Side project: the candidate has done this, but only in a side project, study or briefly",
-    "transferable": "Transferable: professional experience with a close equivalent that would carry over "
-                    "within weeks, e.g. C# for Java",
-    "direct": "Direct: the candidate has done this in a professional role, at the level asked",
+    "none": "None: nothing in the resume shows this or anything close to it",
+    "basic": "Basic: only touched on: coursework, a tutorial, or brief use",
+    "working": "Working: has done it for real, but in a smaller way or with guidance: a side project, or a "
+               "smaller part of a job",
+    "strong": "Strong: does it independently in a professional role",
+    "expert": "Expert: a deep authority: has led or set direction on it, and others rely on them for it",
+}
+# The depth a listing needs, lowest first, on the same scale (no "none": anything listed needs some).
+DEPTH_LEVELS = {
+    "basic": "Basic: familiarity is enough: exposure, an understanding of it, or willingness to learn",
+    "working": "Working: has used it for real, with guidance available",
+    "strong": "Strong: does it independently in a professional role",
+    "expert": "Expert: a deep authority: leads or sets direction on it, and others rely on them for it",
+}
+# Years the candidate has, lowest first. The keys are the number saved (scoring compares it with the years asked).
+YEARS_LEVELS = {
+    0: "None", 0.5: "Less than a year", 1: "About 1 year", 2: "About 2 years", 3: "About 3 years",
+    4: "About 4 years", 5: "About 5 years", 6: "About 6 years", 7: "About 7 years", 8: "8 years or more",
 }
 CLEARANCE_OPTIONS = {
     "none": "No mention of security clearance or citizenship",
@@ -81,8 +122,8 @@ CLEARANCE_OPTIONS = {
     "must_already_hold": "Must already hold a security clearance",
 }
 
-REQUIREMENTS_VERSION = "reqs-v2"  # which requirements.py lists to rate
-VERSION = "assess-v4-jev"
+REQUIREMENTS_VERSION = "reqs-v5"  # which requirements.py lists to rate
+VERSION = "assess-v8-jev"
 PRICE_PER_M_INPUT = 0.042         # USD per million input tokens; output is free
 RESUME_PATH = Path("resume.md")
 
@@ -116,10 +157,26 @@ def requirement_text(c):
     return c["requirement"]
 
 
+def is_duty(c):
+    return c.get("kind") == "duty"
+
+
+def is_credential(c):
+    return c.get("kind") == "credential"
+
+
 def listing_questions(criteria):
+    """Duties get no importance questions: they have a fixed weight (scoring.py), and Jev rated 99%
+    of them must-have under assess-v4-jev, since the role does involve them. Credentials get no
+    depth question: they're held or not."""
     questions = {}
     for i, c in enumerate(criteria):
         req = requirement_text(c)
+        if not is_credential(c):
+            questions[f"depth_{i}"] = Score(instructions=DEPTH_QUESTION.format(requirement=req),
+                                            criteria=list(DEPTH_LEVELS.values()))
+        if is_duty(c):
+            continue
         questions[f"importance_{i}"] = Score(
             instructions=IMPORTANCE_QUESTION.format(requirement=req),
             criteria=list(IMPORTANCE_LEVELS.values()),
@@ -135,13 +192,23 @@ def listing_questions(criteria):
 
 
 def resume_questions(criteria):
-    return {
-        f"match_{i}": Score(
-            instructions=MATCH_QUESTION.format(requirement=c["requirement"]),
-            criteria=list(MATCH_LEVELS.values()),
-        )
-        for i, c in enumerate(criteria)
-    }
+    """Per requirement: its level, whether it's the exact skill, whether it was done at work, and
+    (when the listing asks for years) how many years; for a credential, only whether it's held.
+    match_{i} keeps its name for the web UI."""
+    questions = {}
+    for i, c in enumerate(criteria):
+        req = c["requirement"]
+        if is_credential(c):
+            questions[f"held_{i}"] = Noul(instructions=HELD_QUESTION.format(requirement=req))
+            continue
+        questions[f"match_{i}"] = Score(instructions=LEVEL_QUESTION.format(requirement=req),
+                                        criteria=list(MATCH_LEVELS.values()))
+        questions[f"exact_{i}"] = Noul(instructions=EXACT_QUESTION.format(requirement=req))
+        questions[f"at_work_{i}"] = Noul(instructions=AT_WORK_QUESTION.format(requirement=req))
+        if c.get("years"):
+            questions[f"years_{i}"] = Score(instructions=YEARS_QUESTION.format(requirement=req),
+                                            criteria=list(YEARS_LEVELS.values()))
+    return questions
 
 
 def top_level(answer, labels):
@@ -153,7 +220,8 @@ def top_level(answer, labels):
 def estimate_tokens(job, criteria, resume):
     """Rough count (~4 characters per token) for the pre-run estimate only."""
     chars = len(json.dumps(listing_state(job))) + len(resume)
-    chars += len(criteria) * (sum(map(len, IMPORTANCE_LEVELS.values())) + sum(map(len, MATCH_LEVELS.values())) + 450)
+    chars += len(criteria) * (sum(map(len, IMPORTANCE_LEVELS.values())) + sum(map(len, MATCH_LEVELS.values()))
+                              + sum(map(len, DEPTH_LEVELS.values())) + 900)
     chars += sum(map(len, CLEARANCE_OPTIONS.values())) + 100
     return chars // 4
 
@@ -191,9 +259,10 @@ def fingerprint(resume, prefs):
     the candidate facts, and the question wording. Saved with each result, so a run can warn when
     any of it changed without VERSION being bumped."""
     parts = [json.dumps(resume_state(resume, prefs), sort_keys=True),
-             json.dumps([IMPORTANCE_LEVELS, MATCH_LEVELS, CLEARANCE_OPTIONS]),
+             json.dumps([IMPORTANCE_LEVELS, MATCH_LEVELS, DEPTH_LEVELS, CLEARANCE_OPTIONS, list(YEARS_LEVELS.values())]),
              json.dumps([REQUIREMENT_WITH_QUOTE, IMPORTANCE_QUESTION, FLEXIBLE_QUESTION, CLEARANCE_QUESTION,
-                         MATCH_QUESTION])]
+                         LEVEL_QUESTION, EXACT_QUESTION, AT_WORK_QUESTION, YEARS_QUESTION, HELD_QUESTION,
+                         DEPTH_QUESTION])]
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:12]
 
 
@@ -245,14 +314,36 @@ def save(conn, job, requests, responses, tokens, prompt_hash, run_id=None):
     )
     rows = []
     for i, c in enumerate(job["criteria"]):
-        imp, flex, match = r1.answers[f"importance_{i}"], r1.answers[f"flexible_{i}"], r2.answers[f"match_{i}"]
-        jev = {"importance_probabilities": imp.probabilities, "importance_confidence": imp.confidence,
-               "flexible_probability": flex.noul,
-               "match_probabilities": match.probabilities, "match_confidence": match.confidence,
-               "haiku_importance": c.get("haiku_importance"), "kind": c.get("kind")}
+        jev = {"haiku_importance": c.get("haiku_importance"), "kind": c.get("kind"),
+               "from_duties": bool(c.get("from_duties"))}
+        if is_credential(c):
+            held = r2.answers[f"held_{i}"].noul
+            jev["held_probability"] = held
+            match_label = "held" if held >= 0.5 else "not_held"
+        else:
+            match = r2.answers[f"match_{i}"]
+            jev.update({"match_probabilities": match.probabilities, "match_confidence": match.confidence,
+                        "exact_probability": r2.answers[f"exact_{i}"].noul,
+                        "at_work_probability": r2.answers[f"at_work_{i}"].noul})
+            match_label = top_level(match, MATCH_LEVELS)
+            depth = r1.answers[f"depth_{i}"]
+            jev.update({"depth_needed": top_level(depth, DEPTH_LEVELS), "depth_probabilities": depth.probabilities,
+                        "depth_confidence": depth.confidence})
+        if c.get("years") and f"years_{i}" in r2.answers:
+            years = r2.answers[f"years_{i}"]
+            jev.update({"years_asked": c["years"], "years_have": top_level(years, YEARS_LEVELS),
+                        "years_probabilities": years.probabilities, "years_confidence": years.confidence})
+        if is_duty(c):
+            # Not asked; the column needs a value. Haiku's guess fills it, and scoring gives duties no weight.
+            importance, flexible = c.get("haiku_importance") or "must_have", False
+        else:
+            imp, flex = r1.answers[f"importance_{i}"], r1.answers[f"flexible_{i}"]
+            jev.update({"importance_probabilities": imp.probabilities, "importance_confidence": imp.confidence,
+                        "flexible_probability": flex.noul})
+            importance, flexible = top_level(imp, IMPORTANCE_LEVELS), flex.noul >= 0.5
         rows.append((cur.lastrowid, i, c["requirement"], c["listing_quote"], c["generic"], None,
-                     top_level(imp, IMPORTANCE_LEVELS), flex.noul >= 0.5, "[]", None, None,
-                     top_level(match, MATCH_LEVELS), json.dumps(jev)))
+                     importance, flexible, "[]", None, None,
+                     match_label, json.dumps(jev)))
     conn.executemany(
         """INSERT INTO assessment_criteria (assessment_id, position, requirement, listing_quote, generic,
                importance_reason, importance, flexible, resume_quotes, resume_evidence, match_reason, match, jev)
@@ -341,7 +432,7 @@ def load_requests(conn, job_id, version):
                      (job_id, a["requirements_version"])).fetchone() if a["requirements_version"] else None
     if x:
         items = [dict(r) for r in conn.execute(
-            """SELECT requirement, listing_quote, generic, haiku_importance FROM requirements
+            """SELECT requirement, listing_quote, generic, haiku_importance, kind, from_duties, years FROM requirements
                WHERE extraction_id = ? ORDER BY position""", (x["id"],))]
         source = {"source": f"Haiku ({x['requirements_version']})", "model": x["model"],
                   "instructions": x["system_text"], "cost_usd": x["cost_usd"]}
@@ -353,6 +444,8 @@ def load_requests(conn, job_id, version):
         source = {"source": "Sonnet (assess-v1)", "model": None, "instructions": None, "cost_usd": None}
     for item in items:
         item["generic"] = bool(item["generic"])
+        if "from_duties" in item:
+            item["from_duties"] = bool(item["from_duties"])
     return {"requirements": {**source, "items": items}, "requests": requests}
 
 

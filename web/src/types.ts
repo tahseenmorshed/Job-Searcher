@@ -56,20 +56,79 @@ export const RATING_LABELS: Record<Rating, string> = {
   not_suitable: 'Not suitable',
 }
 
+// A level: absolute from assess-v8-jev, relative to the candidate in assess-v6-jev and v7; or an older version's label.
+export type Level = 'expert' | 'strong' | 'working' | 'basic' | 'none'
+export type OldMatch = 'direct' | 'transferable' | 'side_project' | 'stretch' | 'none'
+export type Credential = 'held' | 'not_held' // degrees, certifications etc. (assess-v7-jev on)
+export type Match = Level | OldMatch | Credential
+
+export const MATCH_LABELS: Record<Match, string> = {
+  expert: 'Expert',
+  strong: 'Strong',
+  working: 'Working',
+  basic: 'Basic',
+  none: 'None',
+  direct: 'Direct',
+  transferable: 'Transferable',
+  side_project: 'Side project',
+  stretch: 'Stretch',
+  held: 'Held',
+  not_held: 'Not held',
+}
+
+// Years asked for a requirement, scored as their own row (scoring.years_rows).
+export interface YearsCheck {
+  position: number // the criterion it belongs to
+  requirement: string
+  years_asked: number
+  years_have: number
+  weight: number
+  base_weight: number
+  described: boolean
+  score: number
+  points: number
+  cap: Rating | null
+}
+
 export interface Criterion {
   requirement: string
   listing_quote: string | null
   generic: boolean
   importance: 'must_have' | 'preferred' | 'bonus'
+  described?: boolean // only described in the work (a duty, or a skill named only there): fixed small weight, never caps
   flexible: boolean
   resume_quotes: string[]
   resume_evidence: string | null
   match_reason: string | null
-  match: 'direct' | 'transferable' | 'side_project' | 'stretch' | 'none'
-  weight: number
-  score: number
+  match: Match
+  exact: boolean | null // the exact skill, not only a similar one (null before assess-v6-jev)
+  at_work: boolean | null // done in a job, not only study or side projects (null before assess-v6-jev)
+  fit: number | null // 0-1 before the similar/at-work factors: your level against the depth needed (scoring.fit); null before assess-v6-jev, and for credentials
+  weight: number // after the limit on duties (see Breakdown)
+  base_weight: number // before it
+  score: number // 0-1: how well you match
+  points: number // weight × score
+  cap: Rating | null // the rating this criterion holds the job to, if any
   flags: string[] // quote checks from checks.py (or low-confidence checks for Jev)
   jev: Record<string, unknown> | null // Jev's probabilities; null for Sonnet and Haiku
+}
+
+// The totals behind a score (scoring.rate in scoring.py), for the scoring matrix.
+export interface Breakdown {
+  earned: number
+  possible: number
+  score_rating: Rating // from the score alone, before any cap
+  described_share: number // share of the possible points from duties and skills named only in them
+  described_max_share: number
+  described_scaled_by: number // 1 unless the limit on duties was reached
+  thresholds: [number, Rating][]
+  match_scores: Partial<Record<Match, number>>
+  level_cap_below: [number, Rating][] // a must-have's fit below this caps the rating
+  short_by_scores: Record<string, number> | null // fit by levels short of the depth needed (assess-v8-jev on)
+  equivalent_factor: number
+  not_at_work_factor: number
+  years_share: number
+  max_years_gap: number
 }
 
 export interface Assessment {
@@ -78,6 +137,8 @@ export interface Assessment {
   score: number
   rating: Rating
   caps: string[]
+  years_checks: YearsCheck[]
+  breakdown: Breakdown
   flag_count: number
   model_rating: Rating | null // null for Jev, which gives no overall rating
   listing_detail: 'detailed' | 'sparse'
@@ -262,4 +323,10 @@ export interface Scrape {
   days: number | null
   scraped_at: string
   jobs_found: number
+}
+
+// GET/POST /api/cleanup (cleanup.py): rows removed per table when deleting old jobs.
+export interface CleanupResult {
+  days: number
+  counts: Record<string, number> & { jobs: number }
 }

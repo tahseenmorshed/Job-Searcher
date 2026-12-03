@@ -1,5 +1,5 @@
 // Calls to the API (api.py). Errors carry the API's own message (FastAPI's `detail`) when it gives one.
-import type { FetchEstimate, PipelineParams, Scrape, Task, TaskOptions } from './types'
+import type { CleanupResult, FetchEstimate, PipelineParams, Scrape, Task, TaskOptions } from './types'
 
 export class ApiError extends Error {
   status: number
@@ -42,5 +42,7 @@ export const api = {
   taskLog: (id: number, after: number) => request<{ lines: string[]; next: number }>(`/api/tasks/${id}/log?after=${after}`),
   scrapes: () => request<Scrape[]>('/api/scrapes'),
   task: (id: number) => request<Task>(`/api/tasks/${id}`),
+  cleanupPreview: (days: number) => request<CleanupResult>(`/api/cleanup?days=${days}`),
+  cleanup: (days: number) => request<CleanupResult>('/api/cleanup', { days }),
   tasks: (limit = 20) => request<Task[]>(`/api/tasks?limit=${limit}`),
 }

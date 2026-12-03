@@ -1,5 +1,6 @@
 import { JevPanel } from './JevPanel'
-import { RATING_LABELS, SOURCE_LABELS, type Assessment, type Criterion, type Job, type Rating, type Source } from './types'
+import { ScoreMatrix } from './ScoreMatrix'
+import { MATCH_LABELS, RATING_LABELS, SOURCE_LABELS, type Match, type Assessment, type Criterion, type Job, type Rating, type Source } from './types'
 
 // '2026-10-16T20:00:18.935Z' -> '16 Oct', like posted() in report.py.
 function formatDate(value: string | null): string {
@@ -114,19 +115,18 @@ function RatingBadge({ assessment }: { assessment: Assessment }) {
 }
 
 const IMPORTANCE_LABEL = { must_have: 'Must have', preferred: 'Preferred', bonus: 'Bonus' }
-const MATCH_LABEL = {
-  direct: 'Direct',
-  transferable: 'Transferable',
-  side_project: 'Side project',
-  stretch: 'Stretch',
-  none: 'None',
-}
-const MATCH_STYLE = {
+const MATCH_STYLE: Record<Match, string> = {
+  expert: 'text-emerald-700 dark:text-emerald-400',
+  strong: 'text-emerald-700 dark:text-emerald-400',
+  working: 'text-sky-700 dark:text-sky-400',
+  basic: 'text-amber-700 dark:text-amber-400',
   direct: 'text-emerald-700 dark:text-emerald-400',
   transferable: 'text-emerald-700 dark:text-emerald-400',
   side_project: 'text-sky-700 dark:text-sky-400',
   stretch: 'text-amber-700 dark:text-amber-400',
   none: 'text-red-700 dark:text-red-400',
+  held: 'text-emerald-700 dark:text-emerald-400',
+  not_held: 'text-red-700 dark:text-red-400',
 }
 
 function AssessmentDetails({ assessment: a }: { assessment: Assessment }) {
@@ -136,6 +136,8 @@ function AssessmentDetails({ assessment: a }: { assessment: Assessment }) {
   if (a.flag_count > 0)
     notes.push(`${a.flag_count} ${a.flag_count === 1 ? 'check' : 'checks'} to review: see the criteria below`)
   if (a.clearance_evidence) notes.push(`Clearance: ${a.clearance_evidence}`)
+  const requirements = a.criteria.filter((c) => !isDuty(c))
+  const duties = a.criteria.filter(isDuty)
 
   return (
     <div className="mt-3 text-sm">
@@ -150,16 +152,38 @@ function AssessmentDetails({ assessment: a }: { assessment: Assessment }) {
 
       <details className="mt-2">
         <summary className="cursor-pointer text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200">
-          Criteria ({a.criteria.length}), gaps and what to lead with
+          Criteria ({requirements.length}), gaps and what to lead with
         </summary>
         <ul className="mt-2 divide-y divide-slate-100 dark:divide-slate-700">
-          {a.criteria.map((c, i) => (
+          {requirements.map((c, i) => (
             <CriterionRow key={i} c={c} />
           ))}
         </ul>
+        {duties.length > 0 && (
+          <div className="mt-3">
+            <h4 className="text-xs font-semibold tracking-wider text-slate-500 uppercase dark:text-slate-400">
+              What the role involves
+            </h4>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Counts a little: with skills named only in the duties, at most 15% of the score.
+            </p>
+            <ul className="mt-1 divide-y divide-slate-100 dark:divide-slate-700">
+              {duties.map((c, i) => (
+                <CriterionRow key={i} c={c} duty />
+              ))}
+            </ul>
+          </div>
+        )}
         <List title="Strengths" items={a.strengths} />
         <List title="Gaps" items={a.gaps.map((g) => `${g.gap} — ${g.how_to_address}`)} />
         <List title="Lead with" items={a.lead_with} />
+      </details>
+
+      <details className="mt-1">
+        <summary className="cursor-pointer text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200">
+          Scoring matrix: {a.score} = {a.breakdown.earned.toFixed(1)} of {a.breakdown.possible.toFixed(1)} points
+        </summary>
+        <ScoreMatrix assessment={a} />
       </details>
 
       {a.criteria.some((c) => c.jev) && <JevPanel jobId={a.job_id} version={a.assess_version} criteria={a.criteria} />}
@@ -167,13 +191,45 @@ function AssessmentDetails({ assessment: a }: { assessment: Assessment }) {
   )
 }
 
-function CriterionRow({ c }: { c: Criterion }) {
-  const tags = [IMPORTANCE_LABEL[c.importance], c.flexible && 'accepts equivalents', c.generic && 'generic']
+// Duties ("you'll work with the research team") describe the job rather than what's needed to get
+// it; scoring.py gives them a small fixed weight. Only reqs-v2 lists label them.
+function isDuty(c: Criterion): boolean {
+  return c.jev?.kind === 'duty'
+}
+
+const DEPTH_LABEL: Record<string, string> = { basic: 'Basic', working: 'Working', strong: 'Strong', expert: 'Expert' }
+
+// "needs Strong": the depth the listing needs (assess-v8-jev on).
+function depthTag(c: Criterion): string | null {
+  const needed = c.jev?.depth_needed as string | undefined
+  return needed ? `needs ${DEPTH_LABEL[needed] ?? needed}` : null
+}
+
+// "3 of 5 years" when the listing asks for years (assess-v6-jev on).
+function yearsTag(c: Criterion): string | null {
+  const asked = c.jev?.years_asked as number | undefined
+  if (!asked) return null
+  return `${c.jev?.years_have as number} of ${asked}+ years`
+}
+
+function CriterionRow({ c, duty = false }: { c: Criterion; duty?: boolean }) {
+  const tags = duty
+    ? [depthTag(c), c.generic && 'generic']
+    : [
+        // scoring.py gives skills named only in the duties a small fixed weight, whatever Jev said.
+        c.described ? 'Only in the duties' : IMPORTANCE_LABEL[c.importance],
+        depthTag(c),
+        c.flexible && 'accepts equivalents',
+        c.generic && 'generic',
+        yearsTag(c),
+        c.exact === false && 'similar skill, not the exact one',
+        c.at_work === false && 'not at work',
+      ]
   return (
     <li className="py-2">
       <div className="flex items-baseline justify-between gap-3">
         <span className="font-medium text-slate-800 dark:text-slate-200">{c.requirement}</span>
-        <span className={`shrink-0 text-xs font-semibold ${MATCH_STYLE[c.match]}`}>{MATCH_LABEL[c.match]}</span>
+        <span className={`shrink-0 text-xs font-semibold ${MATCH_STYLE[c.match]}`}>{MATCH_LABELS[c.match]}</span>
       </div>
       <div className="text-xs text-slate-500 dark:text-slate-400">{tags.filter(Boolean).join(' · ')}</div>
       {c.match_reason && <p className="mt-0.5 text-slate-600 dark:text-slate-300">{c.match_reason}</p>}

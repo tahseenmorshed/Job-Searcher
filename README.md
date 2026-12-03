@@ -169,6 +169,7 @@ python ingest_linkedin.py  # fetch from LinkedIn (--city, --days 1/7/30, --dry-r
 python triage.py           # triage the new ones
 python requirements.py     # Haiku lists requirements for new core jobs
 python assess_jev.py       # Jev rates them
+python cleanup.py          # delete jobs posted over 21 days ago (--days, --dry-run)
 ```
 
 Results show up in the page the next time it loads.
@@ -376,6 +377,7 @@ Anthropic and Jev costs are worked out from token counts at the prices set in ea
 | `scoring.py` | Turns ratings into a score, a rating and caps |
 | `checks.py` | Quote checks for Claude assessments; confidence checks for Jev |
 | `compare.py` | Compares two assessment versions |
+| `cleanup.py` | Deletes jobs posted more than 21 days ago with all their results (`--days`, `--dry-run`); also the page's Clear old jobs button |
 | `report.py` | Text report of triage results |
 | `compare_timings.py` | Compares two runs' timing records: times, category counts, and jobs whose category changed |
 | `pipeline.py` | Fetch, then triage, list requirements and rate, asking once before spending: the page's Fetch button. Saves each run's timings to `data/timings/` |

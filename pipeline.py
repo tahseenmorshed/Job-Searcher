@@ -35,7 +35,7 @@ AI_STEPS = [
     ("assess", "Rate with Jev", assess_jev, "assess_jev", "typesafe"),
 ]
 # API calls each step may have in flight at once. Lower these if you hit rate limits.
-LIMITS = {"triage": 10, "requirements": 10, "assess": 8}
+LIMITS = {"triage": 10, "requirements": 30, "assess": 8}
 # For the estimate, until this database has history of its own (enough results under the current
 # versions): the share of triaged jobs that turn out core, and the average cost per job, from the
 # 2026-11-22 run (146 core of 484 triaged).
